@@ -23,7 +23,7 @@ jobs:
           printf '#!/bin/sh\nexec java -jar /tmp/apktool.jar "$@"\n' > "$HOME/bin/apktool"
           chmod +x "$HOME/bin/apktool"
           echo "$HOME/bin" >> "$GITHUB_PATH"
-          apktool --version
+          "$HOME/bin/apktool" --version
       - name: Repack APK, raise targetSdk to 34, and sign it
         run: |
           set -e
