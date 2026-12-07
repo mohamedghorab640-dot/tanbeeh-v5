@@ -15,25 +15,57 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Install apktool
+      - name: Patch targetSdk to 34 and replace index.html
         run: |
           set -e
-          mkdir -p "$HOME/bin"
-          curl -sL -o /tmp/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar
-          printf '#!/bin/sh\nexec java -jar /tmp/apktool.jar "$@"\n' > "$HOME/bin/apktool"
-          chmod +x "$HOME/bin/apktool"
-          echo "$HOME/bin" >> "$GITHUB_PATH"
-          "$HOME/bin/apktool" --version
-      - name: Repack APK, raise targetSdk to 34, and sign it
+          python3 - << 'PY'
+          import struct, zipfile
+          src='Tanbeeh-Android-Offline.apk'
+          data=bytearray(zipfile.ZipFile(src).read('AndroidManifest.xml'))
+          off=8
+          _,_,size=struct.unpack_from('<HHI',data,off)
+          scount=struct.unpack_from('<I',data,off+8)[0]
+          sstart=struct.unpack_from('<I',data,off+20)[0]
+          offs=struct.unpack_from(f'<{scount}I',data,off+28)
+          def get_str(i):
+              p=off+sstart+offs[i]
+              ln=struct.unpack_from('<H',data,p)[0]; p+=2
+              if ln & 0x8000:
+                  ln=((ln&0x7fff)<<16)|struct.unpack_from('<H',data,p)[0]; p+=2
+              return data[p:p+ln*2].decode('utf-16-le','replace')
+          strings=[get_str(i) for i in range(scount)]
+          p=off+size
+          n=0
+          while p < len(data):
+              ctype,hsize,csize=struct.unpack_from('<HHI',data,p)
+              if ctype==0x0102:
+                  ns,name,astart,asize,acount=struct.unpack_from('<IIHHH',data,p+16)
+                  for a in range(acount):
+                      ap=p+16+astart+a*asize
+                      ans,aname,raw=struct.unpack_from('<III',data,ap)
+                      tsize,tres,ttype,tdata=struct.unpack_from('<HBBI',data,ap+12)
+                      if strings[aname]=='targetSdkVersion' and tdata==33:
+                          struct.pack_into('<I',data,ap+16,34); n+=1
+              if csize==0: break
+              p+=csize
+          assert n==1, f'targetSdk not found, patched {n}'
+          print('patched targetSdk 33 -> 34')
+          newhtml=open('new-index.html','rb').read()
+          assert b'tanbeeh_voice_v2' in newhtml
+          with zipfile.ZipFile(src) as zin, zipfile.ZipFile('unsigned.apk','w',zipfile.ZIP_DEFLATED) as zout:
+              for item in zin.infolist():
+                  if item.filename.startswith('META-INF/'): continue
+                  content=zin.read(item.filename)
+                  if item.filename=='AndroidManifest.xml': content=bytes(data)
+                  if item.filename=='assets/index.html': content=newhtml
+                  zout.writestr(item, content)
+          print('unsigned.apk written')
+          PY
+          ls -lh unsigned.apk
+      - name: Sign APK
         run: |
           set -e
           export ANDROID_HOME=/usr/local/lib/android/sdk
-          rm -rf decompiled unsigned.apk aligned.apk
-          apktool d Tanbeeh-Android-Offline.apk -o decompiled
-          sed -i 's/android:targetSdkVersion="33"/android:targetSdkVersion="34"/' decompiled/AndroidManifest.xml
-          grep -o 'targetSdkVersion="[^"]*"' decompiled/AndroidManifest.xml
-          cp new-index.html decompiled/assets/index.html
-          apktool b decompiled -o unsigned.apk
           BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
           echo "build-tools: $BT"
           keytool -genkeypair -keystore debug.keystore -alias tanbeeh -storepass android -keypass android -dname "CN=Mohamed Ghorab, O=Tanbeeh" -validity 10000 -keyalg RSA -keysize 2048
