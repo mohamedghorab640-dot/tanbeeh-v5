@@ -1,0 +1,48 @@
+name: Repack APK with voice
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  repack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Install apktool
+        run: |
+          set -e
+          mkdir -p "$HOME/bin"
+          curl -sL -o /tmp/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.11.1/apktool_2.11.1.jar
+          printf '#!/bin/sh\nexec java -jar /tmp/apktool.jar "$@"\n' > "$HOME/bin/apktool"
+          chmod +x "$HOME/bin/apktool"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          apktool --version
+      - name: Repack APK, raise targetSdk to 34, and sign it
+        run: |
+          set -e
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          rm -rf decompiled unsigned.apk aligned.apk
+          apktool d Tanbeeh-Android-Offline.apk -o decompiled
+          sed -i 's/android:targetSdkVersion="33"/android:targetSdkVersion="34"/' decompiled/AndroidManifest.xml
+          grep -o 'targetSdkVersion="[^"]*"' decompiled/AndroidManifest.xml
+          cp new-index.html decompiled/assets/index.html
+          apktool b decompiled -o unsigned.apk
+          BT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          echo "build-tools: $BT"
+          keytool -genkeypair -keystore debug.keystore -alias tanbeeh -storepass android -keypass android -dname "CN=Mohamed Ghorab, O=Tanbeeh" -validity 10000 -keyalg RSA -keysize 2048
+          "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android --out Tanbeeh-v5.apk aligned.apk
+          "$BT/apksigner" verify --verbose Tanbeeh-v5.apk
+          ls -lh Tanbeeh-v5.apk
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tanbeeh-v5-apk
+          path: Tanbeeh-v5.apk
