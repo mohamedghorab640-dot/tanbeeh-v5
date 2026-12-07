@@ -11,15 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
       - name: Repack APK with edited index.html and sign it
         run: |
           set -e
+          export ANDROID_HOME=/usr/local/lib/android/sdk
           rm -rf work unsigned.apk aligned.apk
           mkdir work
           cd work
